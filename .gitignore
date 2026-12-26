@@ -1,0 +1,18 @@
+# Zig build outputs and caches
+.zig-cache/
+zig-out/
+zig-cache/
+
+# POSIX temp files produced by atomic save (should never be committed)
+.vela-ed.*.tmp
+
+# Python bytecode from tools/pty_test.py
+__pycache__/
+*.pyc
+*.pyo
+
+# Editor / OS noise
+*.swp
+*.swo
+*~
+.DS_Store

@@ -1,0 +1,15 @@
+.{
+    .name = .vela_ed,
+    .fingerprint = 0xa000fd8224c7bc7f,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.17.0-dev.1099+7db2ef610",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "tools",
+        "README.md",
+        "LICENSE",
+    },
+}
