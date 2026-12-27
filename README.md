@@ -1,6 +1,18 @@
 # vela-ed
 
-`vela-ed` 是面向 **Vela OS** 生态的 Vim 风格模态终端文本编辑器，使用 **Zig** 从零实现，不依赖任何第三方 Zig 包；仅通过 libc 调用少量 POSIX 终端/文件接口。当前版本在 Linux 宿主（aarch64，Zig `0.17.0-dev.1099+7db2ef610`）上开发与验证，编辑器核心（缓冲区、模式状态机、撤销、渲染）与终端/文件后端解耦，便于后续移植到 Vela OS。
+`vela-ed` 是面向 **Vela OS** 生态的 Vim 风格模态终端文本编辑器，使用 **Zig** 从零实现，不依赖任何第三方 Zig 包。本仓库保留 Linux 宿主版本（仅通过 libc 调用少量 POSIX 终端/文件接口，在 aarch64、Zig `0.17.0-dev.1099+7db2ef610` 上开发与验证）；**Vela OS 原生无 libc 移植**已集成在 [riscv-vela-os/vela](https://github.com/riscv-vela-os/vela) 仓库的 `user/vela-ed/`，并作为默认命令打包进 Vela 系统镜像。编辑器核心（缓冲区、模式状态机、撤销、渲染）与终端/文件后端保持解耦，两个平台复用同一套核心模块。
+
+## Vela OS 原生移植（已集成）
+
+Vela OS 自带版本位于 [riscv-vela-os/vela](https://github.com/riscv-vela-os/vela) 的 `user/vela-ed/`，构建为默认命令 `vela-ed`（`ReleaseSafe`、stripped、软件浮点 RISC-V 静态 ELF，约 145 KiB，用户栈仅 3 页/12 KiB）：
+
+- **复用核心**：编辑器模型、缓冲区、撤销历史、输入解码、Unicode/宽字符、语法高亮、渲染与 Screen 模块来自本仓库；不链接 libc。
+- **Vela 后端**：`file.zig` 使用 Vela 系统调用加载普通文件并以“同目录临时文件 + `rename`”原子保存（`rename` 由内核日志事务保证原子替换；不支持 `fsync`/权限位/元数据恢复，路径上限 127 字节，单文件上限 64 MiB）；`terminal.zig` 用 `TCGETS`/`TCSETS`/`TIOCGWINSZ`/`poll`/`read`/`write` 驱动 PTY raw 模式、备用屏幕、bracketed paste 与窗口尺寸查询。
+- **资源适配**：内核不保存用户 FPU 状态，故使用软件浮点目标；渲染器 token/match 临时缓冲移到模块全局以适配 3 页用户栈；`vela_sys.zig` / `vela_alloc.zig` 提供 syscall ABI 与 `sbrk` 空闲链表分配器；panic 处理器尽力恢复终端后退出 99。
+- **边界差异**：无 POSIX 信号处理器/`SIGWINCH` 回调（主循环逐帧轮询窗口尺寸、raw 模式下 Ctrl-C 作为按键事件处理）；正常退出与 panic 路径恢复终端，外部强制杀死进程时可能需 `reset`。
+- **验证状态**：QEMU 端到端已验证 `--version`、`--help`、打开已有文件、插入文本、`:wq` 经 `rename` 原子保存并用 `cat` 校验内容一致；尚未在 Milk-V Duo 实机验证。
+
+---
 
 ## 界面预览
 
@@ -210,7 +222,7 @@ TMPDIR=/tmp ./zig-out/bin/vela-ed --readonly notes.txt
 | `src/tests.zig` | 测试根，导入各模块以运行全部 `test` 块 |
 | `tools/pty_test.py` | 仅依赖 Python 标准库的端到端 PTY 测试与 ANSI 虚拟终端 |
 
-**为 Vela OS 移植而做的边界设计**：`editor.zig`/`buffer.zig`/`undo.zig`/`unicode.zig`/`syntax.zig` 不引用任何终端或文件 I/O；`screen.zig` 只产出抽象单元格和 ANSI 序列；`render.zig` 只依赖 `Screen` 与 `Editor`。移植时只需为 `terminal.zig` 与 `file.zig` 提供 Vela OS 后端（输入事件、显示/帧缓冲或终端、文件系统与原子 rename/fsync），其余模块可原样复用。`Editor.create` 等入口可替换为从 Vela OS 文件句柄/内存缓冲区构造 `Buffer`。
+**为 Vela OS 移植而做的边界设计**：`editor.zig`/`buffer.zig`/`undo.zig`/`unicode.zig`/`syntax.zig` 不引用任何终端或文件 I/O；`screen.zig` 只产出抽象单元格和 ANSI 序列；`render.zig` 只依赖 `Screen` 与 `Editor`。Vela 原生移植即复用这些模块，仅替换 `terminal.zig`、`file.zig`、`main.zig` 与分配器/syscall 层（见上文原生移植小节及 `riscv-vela-os/vela` 的 `user/vela-ed/`）。
 
 ## 已知限制
 
@@ -229,12 +241,12 @@ TMPDIR=/tmp ./zig-out/bin/vela-ed --readonly notes.txt
 
 ## 路线图
 
-**Vela OS 方向**
+**Vela OS 方向（原生移植已集成到 `riscv-vela-os/vela`）**
 
-1. 抽象 `Platform`/`InputBackend`/`DisplayBackend`/`FileBackend` 接口，保留 `Editor`/`Buffer`/`Undo` 核心不变；将 `terminal.zig` 的轮询/ANSI 输出替换为 Vela OS 事件队列与帧缓冲或原生终端。
-2. 用 Vela OS 原生文件 API 实现原子写入（或调用其事务/rename 能力），保留模式位并明确元数据策略；提供无 libc 构建。
-3. 适配 `Screen` 到 Vela OS 显示服务（颜色、字形、宽字符、组合符号），并增加可配置分配器与内存上限，便于在受限环境运行。
-4. 为 Vela OS 增加桌面/终端启动项、文件关联、帮助页本地化及 IPC/脚本化编辑接口。
+- [x] 复用核心并替换终端/文件后端：`user/vela-ed/` 已用 Vela PTY 系统调用与 `rename` 原子保存实现无 libc 版本，随系统镜像默认携带。
+- [x] 受限环境适配：软件浮点、3 页用户栈、`sbrk` 分配器、大临时缓冲移出栈、panic 恢复终端。
+- [ ] 依赖内核能力补齐：文件权限/时间戳元数据恢复（需内核支持）、优雅信号处理/自动重绘订阅（当前逐帧轮询窗口尺寸）。
+- [ ] 桌面/终端启动项、文件关联、本地化与 IPC/脚本化编辑接口（需 Vela 系统服务支持）。
 
 **更多 Vim 功能**
 
